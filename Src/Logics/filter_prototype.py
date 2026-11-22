@@ -17,7 +17,7 @@ class FilterPrototype[Model: AbstractModel]:
         """Возвращает копию списка объектов текущей выборки."""
         return self._data.copy()
 
-    def clone[Item: FilterItem](self, filter_dto: FilterDto[Item]) -> Self:
+    def clone(self, filter_dto: FilterDto) -> Self:
         """Создаёт прототип с объектами, которые подходят под все условия."""
         conditions = [(item.field.split("."), item) for item in filter_dto.filters]
         matches = (

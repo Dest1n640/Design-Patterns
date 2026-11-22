@@ -7,19 +7,20 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import ValidationError
 from starlette.convertors import StringConvertor, register_url_convertor
 
+from Src.Core.abstract_model import AbstractModel
+from Src.Core.common import Common
 from Src.Core.exception import (
     ConflictException,
     NotFoundException,
     PersistenceException,
     ValidationException,
 )
+from Src.Core.filter_type import FilterType
 from Src.Core.report_type import ReportType
-from Src.Dtos.measurement_unit_filter_dto import MeasurementUnitFilterDto
-from Src.Dtos.nomenclature_filter_dto import NomenclatureFilterDto
-from Src.Dtos.nomenclature_group_filter_dto import NomenclatureGroupFilterDto
-from Src.Dtos.recipe_filter_dto import RecipeFilterDto
+from Src.Dtos.filter_dto import FilterDto, FilterFieldsDto
 from Src.Logics.entity_request_adapter import EntityRequestAdapter
 from Src.Logics.entity_service import EntityService
+from Src.Logics.entity_type import EntityType
 from Src.Logics.filter_prototype import FilterPrototype
 from Src.Logics.report_factory import ReportFactory
 from Src.Logics.serialize_factory import SerializeFactory
@@ -41,11 +42,14 @@ WRITE_RESPONSES = {
     503: {"description": "Не удалось сохранить изменения в хранилище."},
 }
 
-FILTER_DTOS = {
-    "nomenclature": NomenclatureFilterDto,
-    "nomenclature_groups": NomenclatureGroupFilterDto,
-    "measurement_units": MeasurementUnitFilterDto,
-    "technological_maps": RecipeFilterDto,
+FILTER_MODELS = {
+    entity.name.lower(): entity.value
+    for entity in (
+        EntityType.NOMENCLATURE,
+        EntityType.NOMENCLATURE_GROUPS,
+        EntityType.MEASUREMENT_UNITS,
+        EntityType.TECHNOLOGICAL_MAPS,
+    )
 }
 
 REPORT_COLLECTIONS = {
@@ -138,6 +142,41 @@ def create_entity(entity_type: str, data: dict) -> dict:
         return SerializeFactory().convert(entity)
 
 
+@app.get(
+    "/filter-fields/{entity_type}",
+    summary="Получить поля фильтрации на выбранном уровне",
+    responses={
+        404: {"description": "Фильтрация коллекции недоступна."},
+        422: {"description": "Указан недопустимый путь к вложенной модели."},
+    },
+)
+def get_filter_fields(entity_type: str, path: str = "") -> FilterFieldsDto:
+    """Возвращает поля и связи выбранной модели с доступными операторами."""
+    model_type = FILTER_MODELS.get(entity_type)
+    if model_type is None:
+        raise NotFoundException(f"Фильтрация коллекции '{entity_type}' недоступна")
+
+    fields = Common.get_fields_at_path(model_type, path.split(".") if path else [])
+    if path and not fields:
+        raise ValidationException("path", f"Путь «{path}» не ведёт к вложенной модели")
+
+    prefix = f"{path}." if path else ""
+    filter_fields = []
+    nested = []
+    for name, types in sorted(fields.items()):
+        field = f"{prefix}{name}"
+        if str in types:
+            filter_fields.append(field)
+        if any(
+            isinstance(field_type, type) and issubclass(field_type, AbstractModel)
+            for field_type in types
+        ):
+            nested.append(field)
+    return FilterFieldsDto(
+        fields=filter_fields, nested=nested, operators=list(FilterType)
+    )
+
+
 @app.post(
     "/entities/{entity_type}/filter",
     summary="Отфильтровать объекты выбранной коллекции",
@@ -145,11 +184,20 @@ def create_entity(entity_type: str, data: dict) -> dict:
 )
 def filter_entities(entity_type: str, data: dict) -> list[dict]:
     """Возвращает объекты коллекции, которые подходят под все условия запроса."""
-    dto_type = FILTER_DTOS.get(entity_type)
-    if dto_type is None:
+    model_type = FILTER_MODELS.get(entity_type)
+    if model_type is None:
         raise NotFoundException(f"Фильтрация коллекции '{entity_type}' недоступна")
+    filter_dto = _validate_filter_request(data, model_type)
+
+    with storage_manager:
+        prototype = FilterPrototype(storage_manager.get_entities(entity_type))
+        return SerializeFactory().convert(prototype.clone(filter_dto).data)
+
+
+def _validate_filter_request(data: dict, model_type: type[AbstractModel]) -> FilterDto:
+    """Проверяет тело запроса и формирует ошибки для HTTP-ответа."""
     try:
-        filter_dto = dto_type.model_validate(data)
+        filter_dto = FilterDto.model_validate(data)
     except ValidationError as ex:
         errors = [
             {**error, "loc": ("body", *error["loc"])}
@@ -157,9 +205,18 @@ def filter_entities(entity_type: str, data: dict) -> list[dict]:
         ]
         raise RequestValidationError(errors, body=data) from ex
 
-    with storage_manager:
-        prototype = FilterPrototype(storage_manager.get_entities(entity_type))
-        return SerializeFactory().convert(prototype.clone(filter_dto).data)
+    errors = [
+        {
+            "loc": ("body", "filters", index, "field"),
+            "msg": f"Value error, Поле «{field}» недоступно для фильтрации",
+            "type": "value_error",
+            "input": field,
+        }
+        for index, field in filter_dto.invalid_fields(model_type)
+    ]
+    if errors:
+        raise RequestValidationError(errors, body=data)
+    return filter_dto
 
 
 @app.patch(

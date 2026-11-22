@@ -1,29 +1,37 @@
-from typing import ClassVar
+from pydantic import BaseModel
 
-from pydantic import BaseModel, field_validator
-
+from Src.Core.abstract_model import AbstractModel
+from Src.Core.common import Common
 from Src.Core.filter_type import FilterType
 
 
 class FilterItem(BaseModel):
     """Задаёт поле, оператор и строковое значение для одного условия."""
 
-    _nested_fields: ClassVar[tuple[str, ...]] = ()
-
     field: str
     filter_type: FilterType
     value: str
 
-    @field_validator("field")
-    @classmethod
-    def validate_field(cls, field: str) -> str:
-        """Проверяет, что поле разрешено для выбранной модели."""
-        if field not in ("name", "id") and field not in cls._nested_fields:
-            raise ValueError(f"Поле «{field}» недоступно для фильтрации")
-        return field
 
-
-class FilterDto[Item: FilterItem](BaseModel):
+class FilterDto(BaseModel):
     """Передаёт список условий фильтрации."""
 
-    filters: list[Item]
+    filters: list[FilterItem]
+
+    def invalid_fields(self, model_type: type[AbstractModel]) -> list[tuple[int, str]]:
+        """Возвращает номера условий с путями к недоступным полям модели."""
+        invalid = []
+        for index, item in enumerate(self.filters):
+            *path, name = item.field.split(".")
+            fields = Common.get_fields_at_path(model_type, path)
+            if str not in fields.get(name, set()):
+                invalid.append((index, item.field))
+        return invalid
+
+
+class FilterFieldsDto(BaseModel):
+    """Описывает доступные поля, вложенные связи и операторы фильтрации."""
+
+    fields: list[str]
+    nested: list[str]
+    operators: list[FilterType]

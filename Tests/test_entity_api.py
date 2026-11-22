@@ -20,6 +20,7 @@ from Src.Logics.entity_type import EntityType
 from Src.Logics.model_index import ModelIndex
 from Src.Logics.settings_manager import SettingsManager
 from Src.Logics.storage_manager import StorageManager
+from Src.Models.dish_model import DishModel
 from Src.Models.measurement_unit_model import MeasurementUnitModel
 from Src.Models.settings_model import SettingsModel
 
@@ -30,6 +31,7 @@ def _asgi_response(
     """Выполняет запрос через ASGI и возвращает статус, заголовки и байты ответа."""
     messages = []
     body = b"" if data is None else json.dumps(data).encode()
+    path, _, query_string = path.partition("?")
 
     async def receive() -> dict:
         """Передаёт приложению тело запроса одним сообщением ASGI."""
@@ -47,7 +49,7 @@ def _asgi_response(
         "scheme": "http",
         "path": path,
         "raw_path": path.encode(),
-        "query_string": b"",
+        "query_string": query_string.encode(),
         "root_path": "",
         "headers": [(b"content-type", b"application/json")],
         "server": ("testserver", 80),
@@ -206,6 +208,94 @@ def test_entity_api__filter_field_for_another_model__validation_error(api):
     assert status == 422
     assert response["detail"][0]["loc"] == ["body", "filters", 0, "field"]
     assert unsupported_status == 404
+
+
+def test_entity_api__get_filter_fields__advertised_field_is_filterable(api):
+    """GET раскрывает вложенную связь, а POST принимает возвращённое поле."""
+    # Подготовка
+    metadata_path = "/filter-fields/measurement_units"
+    collection_path = "/entities/measurement_units"
+    kilogram = {
+        "name": "килограмм",
+        "coefficient": 1000,
+        "base_unit": {
+            "name": "грамм",
+            "coefficient": 1,
+            "type": "MeasurementUnitModel",
+        },
+    }
+
+    # Действия
+    root_status, root = api("GET", metadata_path)
+    nested_status, nested = api("GET", f"{metadata_path}?path={root['nested'][0]}")
+    created_status, created = api("POST", collection_path, kilogram)
+    filter_status, result = api(
+        "POST",
+        f"{collection_path}/filter",
+        {
+            "filters": [
+                {
+                    "field": nested["fields"][1],
+                    "filter_type": nested["operators"][0],
+                    "value": "грамм",
+                }
+            ]
+        },
+    )
+    invalid_status, _ = api("GET", f"{metadata_path}?path=coefficient")
+    unsupported_status, _ = api("GET", "/filter-fields/warehouses")
+
+    # Проверки
+    assert root_status == nested_status == filter_status == 200
+    assert root == {
+        "fields": ["id", "name"],
+        "nested": ["base_unit"],
+        "operators": ["EQUALS", "LIKE"],
+    }
+    assert nested == {
+        "fields": ["base_unit.id", "base_unit.name"],
+        "nested": ["base_unit.base_unit"],
+        "operators": ["EQUALS", "LIKE"],
+    }
+    assert created_status == 201
+    assert result == [created]
+    assert invalid_status == 422
+    assert unsupported_status == 404
+
+
+def test_entity_api__filter_renamed_property__uses_current_model(
+    api, entity_payloads, monkeypatch
+):
+    """Путь фильтра соответствует новому имени свойства в доменной модели."""
+    # Подготовка
+    path = "/entities/technological_maps"
+    created_status, created = api("POST", path, entity_payloads["technological_maps"])
+    monkeypatch.setattr(DishModel, "components", DishModel.ingredients, raising=False)
+    monkeypatch.delattr(DishModel, "ingredients")
+    condition = {"filter_type": "EQUALS", "value": "Продукт"}
+
+    # Действия
+    status, matches = api(
+        "POST",
+        f"{path}/filter",
+        {"filters": [condition | {"field": "dishes.components.name"}]},
+    )
+    old_status, _ = api(
+        "POST",
+        f"{path}/filter",
+        {"filters": [condition | {"field": "dishes.ingredients.name"}]},
+    )
+    metadata_status, metadata = api(
+        "GET", "/filter-fields/technological_maps?path=dishes"
+    )
+
+    # Проверки
+    assert created_status == 201
+    assert status == 200
+    assert [item["id"] for item in matches] == [created["id"]]
+    assert old_status == 422
+    assert metadata_status == 200
+    assert metadata["nested"] == ["dishes.components"]
 
 
 @pytest.mark.parametrize("persistent", [False, True])

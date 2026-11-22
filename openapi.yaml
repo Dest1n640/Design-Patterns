@@ -92,9 +92,9 @@ paths:
       summary: Отфильтровать объекты выбранной коллекции
       description: >-
         Возвращает объекты, удовлетворяющие всем условиям. Пустой список filters
-        возвращает всю коллекцию. Поля name и id доступны для всех четырёх типов,
-        а вложенные поля зависят от коллекции. EQUALS учитывает регистр, LIKE
-        ищет подстроку без учёта регистра.
+        возвращает всю коллекцию. Допустимые пути определяются по типам свойств
+        выбранной модели и её вложенных объектов. Фильтрация применяется к строковым
+        свойствам. EQUALS учитывает регистр, LIKE ищет подстроку без учёта регистра.
       operationId: filter_entities_entities__entity_type__filter_post
       parameters:
       - name: entity_type
@@ -225,6 +225,53 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /filter-fields/{entity_type}:
+    get:
+      summary: Получить поля фильтрации на выбранном уровне
+      description: >-
+        Возвращает полные пути к строковым полям, вложенным связям и доступные
+        операторы. Связь из nested можно передать как path в следующем запросе.
+      operationId: get_filter_fields_filter_fields__entity_type__get
+      parameters:
+      - name: entity_type
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [nomenclature, nomenclature_groups, measurement_units, technological_maps]
+      - name: path
+        in: query
+        description: Путь к вложенной модели. Пустое значение выбирает корневую модель.
+        schema:
+          type: string
+          default: ''
+        example: base_unit
+      responses:
+        '200':
+          description: Доступные поля, связи и операторы фильтрации.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fields, nested, operators]
+                properties:
+                  fields:
+                    type: array
+                    items:
+                      type: string
+                  nested:
+                    type: array
+                    items:
+                      type: string
+                  operators:
+                    type: array
+                    items:
+                      type: string
+                      enum: [EQUALS, LIKE]
+        '404':
+          $ref: '#/components/responses/EntityNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidEntity'
   /report-formats:
     get:
       summary: Получить список форматов отчётов
