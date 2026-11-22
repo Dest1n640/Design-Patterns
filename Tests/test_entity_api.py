@@ -20,6 +20,7 @@ from Src.Logics.entity_type import EntityType
 from Src.Logics.model_index import ModelIndex
 from Src.Logics.settings_manager import SettingsManager
 from Src.Logics.storage_manager import StorageManager
+from Src.Models.dish_model import DishModel
 from Src.Models.measurement_unit_model import MeasurementUnitModel
 from Src.Models.settings_model import SettingsModel
 
@@ -30,6 +31,7 @@ def _asgi_response(
     """Выполняет запрос через ASGI и возвращает статус, заголовки и байты ответа."""
     messages = []
     body = b"" if data is None else json.dumps(data).encode()
+    path, _, query_string = path.partition("?")
 
     async def receive() -> dict:
         """Передаёт приложению тело запроса одним сообщением ASGI."""
@@ -47,7 +49,7 @@ def _asgi_response(
         "scheme": "http",
         "path": path,
         "raw_path": path.encode(),
-        "query_string": b"",
+        "query_string": query_string.encode(),
         "root_path": "",
         "headers": [(b"content-type", b"application/json")],
         "server": ("testserver", 80),
@@ -104,16 +106,23 @@ def entity_payloads() -> dict[str, dict]:
         "address": "Адрес",
         "square": 10,
     }
+    warehouse = {
+        "name": "Склад",
+        "premises": premises,
+        "warehouse_owner": {"type": "RestaurantModel", "name": "Владелец"},
+    }
     return {
         "measurement_units": unit,
         "nomenclature_groups": group,
         "nomenclature": position,
         "restaurants": {"name": "Ресторан"},
         "production_shops": {"name": "Цех"},
-        "warehouses": {
-            "name": "Склад",
-            "premises": premises,
-            "warehouse_owner": {"type": "RestaurantModel", "name": "Владелец"},
+        "warehouses": warehouse,
+        "stock_movements": {
+            "nomenclature": position | {"type": "NomenclatureModel"},
+            "warehouse": warehouse | {"type": "WarehouseModel"},
+            "occurred_at": "2026-11-01T08:00:00",
+            "quantity": 10,
         },
         "technological_maps": {"name": "Карта", "dishes": [dish]},
         "organizations": {
@@ -135,12 +144,15 @@ def test_entity_api__all_model_types__crud_lifecycle(api, entity_payloads, entit
     # Подготовка
     path = f"/entities/{entity_type}"
     payload = entity_payloads[entity_type]
+    changes = (
+        {"quantity": -11} if entity_type == "stock_movements" else {"name": "Новое имя"}
+    )
 
     # Действия
     created_status, created = api("POST", path, payload)
     entity_path = f"{path}/{created['id']}"
     read_status, stored = api("GET", entity_path)
-    updated_status, updated = api("PATCH", entity_path, {"name": "Новое имя"})
+    updated_status, updated = api("PATCH", entity_path, changes)
     deleted_status, deleted = api("DELETE", entity_path)
     missing_status, _ = api("GET", entity_path)
 
@@ -149,10 +161,226 @@ def test_entity_api__all_model_types__crud_lifecycle(api, entity_payloads, entit
     assert read_status == 200
     assert stored == created
     assert updated_status == 200
-    assert updated == created | {"name": "Новое имя"}
+    assert updated == created | changes
     assert deleted_status == 204
     assert deleted is None
     assert missing_status == 404
+
+
+@pytest.mark.parametrize(
+    ("entity_type", "field", "operator", "value"),
+    [
+        ("nomenclature", "group.name", "LIKE", "группа"),
+        ("nomenclature_groups", "id", "EQUALS", "filter"),
+        ("measurement_units", "base_unit.name", "EQUALS", "грамм"),
+        ("technological_maps", "dishes.ingredients.name", "EQUALS", "Продукт"),
+    ],
+)
+def test_entity_api__filter_collection__matching_models_returned(
+    api, entity_payloads, entity_type, field, operator, value
+):
+    """POST выбирает DTO коллекции, а GET по коду filter доступен по тому же пути."""
+    # Подготовка
+    path = f"/entities/{entity_type}"
+    source = entity_payloads[entity_type]
+    payload = source | {"id": "filter"}
+    if entity_type == "measurement_units":
+        payload |= {"name": "килограмм", "coefficient": 1000, "base_unit": source}
+    created_status, created = api("POST", path, payload)
+    filters = {"filters": [{"field": field, "filter_type": operator, "value": value}]}
+
+    # Действия
+    status, result = api("POST", f"{path}/filter", filters)
+    read_status, stored = api("GET", f"{path}/filter")
+
+    # Проверки
+    assert created_status == 201
+    assert status == 200
+    assert result == [created]
+    assert read_status == 200
+    assert stored == created
+
+
+def test_entity_api__filter_field_for_another_model__validation_error(api):
+    """Вложенное поле проверяется DTO той коллекции, которая указана в маршруте."""
+    # Подготовка
+    payload = {
+        "filters": [
+            {"field": "base_unit.name", "filter_type": "EQUALS", "value": "грамм"}
+        ]
+    }
+
+    # Действия
+    status, response = api("POST", "/entities/nomenclature_groups/filter", payload)
+    unsupported_status, _ = api("POST", "/entities/warehouses/filter", {"filters": []})
+
+    # Проверки
+    assert status == 422
+    assert response["detail"][0]["loc"] == ["body", "filters", 0, "field"]
+    assert unsupported_status == 404
+
+
+def test_entity_api__get_filter_fields__advertised_field_is_filterable(api):
+    """GET раскрывает вложенную связь, а POST принимает возвращённое поле."""
+    # Подготовка
+    metadata_path = "/filter-fields/measurement_units"
+    collection_path = "/entities/measurement_units"
+    kilogram = {
+        "name": "килограмм",
+        "coefficient": 1000,
+        "base_unit": {
+            "name": "грамм",
+            "coefficient": 1,
+            "type": "MeasurementUnitModel",
+        },
+    }
+
+    # Действия
+    root_status, root = api("GET", metadata_path)
+    nested_status, nested = api("GET", f"{metadata_path}?path={root['nested'][0]}")
+    created_status, created = api("POST", collection_path, kilogram)
+    filter_status, result = api(
+        "POST",
+        f"{collection_path}/filter",
+        {
+            "filters": [
+                {
+                    "field": nested["fields"][1],
+                    "filter_type": nested["operators"][0],
+                    "value": "грамм",
+                }
+            ]
+        },
+    )
+    invalid_status, _ = api("GET", f"{metadata_path}?path=coefficient")
+    unsupported_status, _ = api("GET", "/filter-fields/warehouses")
+
+    # Проверки
+    assert root_status == nested_status == filter_status == 200
+    assert root == {
+        "fields": ["id", "name"],
+        "nested": ["base_unit"],
+        "operators": ["EQUALS", "LIKE"],
+    }
+    assert nested == {
+        "fields": ["base_unit.id", "base_unit.name"],
+        "nested": ["base_unit.base_unit"],
+        "operators": ["EQUALS", "LIKE"],
+    }
+    assert created_status == 201
+    assert result == [created]
+    assert invalid_status == 422
+    assert unsupported_status == 404
+
+
+def test_entity_api__filter_renamed_property__uses_current_model(
+    api, entity_payloads, monkeypatch
+):
+    """Путь фильтра соответствует новому имени свойства в доменной модели."""
+    # Подготовка
+    path = "/entities/technological_maps"
+    created_status, created = api("POST", path, entity_payloads["technological_maps"])
+    monkeypatch.setattr(DishModel, "components", DishModel.ingredients, raising=False)
+    monkeypatch.delattr(DishModel, "ingredients")
+    condition = {"filter_type": "EQUALS", "value": "Продукт"}
+
+    # Действия
+    status, matches = api(
+        "POST",
+        f"{path}/filter",
+        {"filters": [condition | {"field": "dishes.components.name"}]},
+    )
+    old_status, _ = api(
+        "POST",
+        f"{path}/filter",
+        {"filters": [condition | {"field": "dishes.ingredients.name"}]},
+    )
+    metadata_status, metadata = api(
+        "GET", "/filter-fields/technological_maps?path=dishes"
+    )
+
+    # Проверки
+    assert created_status == 201
+    assert status == 200
+    assert [item["id"] for item in matches] == [created["id"]]
+    assert old_status == 422
+    assert metadata_status == 200
+    assert metadata["nested"] == ["dishes.components"]
+
+
+def test_entity_api__turnover_balance__filtered_period_calculated(api, entity_payloads):
+    """ОСВ считает обороты по складам и отделяет их от начального остатка."""
+    # Подготовка
+    storage = StorageManager()
+    storage.start(SettingsModel())
+    source = entity_payloads["stock_movements"]
+    movement_path = "/entities/stock_movements"
+    report_path = "/reports/turnover-balance"
+    status, opening = api("POST", movement_path, source)
+    assert status == 201
+    references = {name: opening[name] for name in ("warehouse", "nomenclature")}
+    for day, quantity in [(2, 5.5), (3, -3.2), (4, 20)]:
+        status, _ = api(
+            "POST",
+            movement_path,
+            references
+            | {"occurred_at": f"2026-11-0{day}T08:00:00", "quantity": quantity},
+        )
+        assert status == 201
+    other_status, other = api(
+        "POST",
+        movement_path,
+        source
+        | {
+            "warehouse": source["warehouse"] | {"name": "Резервный склад"},
+            "nomenclature": opening["nomenclature"],
+            "occurred_at": "2026-11-02T08:00:00",
+            "quantity": 2,
+        },
+    )
+    assert other_status == 201
+    storage.read()
+    payload = {
+        "start_date": "2026-11-02",
+        "end_date": "2026-11-03",
+        "filters": [
+            {"field": "group.name", "filter_type": "EQUALS", "value": "Группа"}
+        ],
+    }
+
+    # Действия
+    report_status, report = api("POST", report_path, payload)
+    empty_status, empty = api(
+        "POST",
+        report_path,
+        {"filters": [{"field": "id", "filter_type": "EQUALS", "value": "missing"}]},
+    )
+    invalid_status, _ = api("POST", report_path, payload | {"end_date": "2026-11-01"})
+    invalid_filter_status, invalid_filter = api(
+        "POST",
+        report_path,
+        {"filters": [{"field": "quantity", "filter_type": "EQUALS", "value": "10"}]},
+    )
+
+    # Проверки
+    assert report_status == empty_status == 200
+    assert empty == []
+    assert invalid_status == invalid_filter_status == 422
+    assert invalid_filter["detail"][0]["loc"] == ["body", "filters", 0, "field"]
+    totals = {
+        row["warehouse_id"]: (
+            row["opening_balance"],
+            row["receipts"],
+            row["issues"],
+            row["closing_balance"],
+        )
+        for row in report
+    }
+    assert totals == {
+        opening["warehouse"]["id"]: ("10", "5.5", "3.2", "12.3"),
+        other["warehouse"]["id"]: ("0", "2", "0", "2"),
+    }
+    assert {row["nomenclature_id"] for row in report} == {opening["nomenclature"]["id"]}
 
 
 @pytest.mark.parametrize("persistent", [False, True])

@@ -2,22 +2,33 @@ from urllib.parse import quote
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from pydantic import ValidationError
 from starlette.convertors import StringConvertor, register_url_convertor
 
+from Src.Core.abstract_model import AbstractModel
+from Src.Core.common import Common
 from Src.Core.exception import (
     ConflictException,
     NotFoundException,
     PersistenceException,
     ValidationException,
 )
+from Src.Core.filter_type import FilterType
 from Src.Core.report_type import ReportType
+from Src.Dtos.filter_dto import FilterDto, FilterFieldsDto
+from Src.Dtos.turnover_balance_dto import TurnoverBalanceFilterDto, TurnoverBalanceRow
 from Src.Logics.entity_request_adapter import EntityRequestAdapter
 from Src.Logics.entity_service import EntityService
+from Src.Logics.entity_type import EntityType
+from Src.Logics.filter_prototype import FilterPrototype
 from Src.Logics.report_factory import ReportFactory
 from Src.Logics.serialize_factory import SerializeFactory
 from Src.Logics.settings_manager import SettingsManager
 from Src.Logics.storage_manager import StorageManager
+from Src.Logics.turnover_balance_prototype import TurnoverBalancePrototype
+from Src.Models.nomenclature_model import NomenclatureModel
 
 settings_manager = SettingsManager()
 settings_manager.read()
@@ -32,6 +43,16 @@ WRITE_RESPONSES = {
     409: {"description": "Конфликт идентификатора, вложенных данных или связей."},
     422: {"description": "Некорректное тело запроса или поля модели."},
     503: {"description": "Не удалось сохранить изменения в хранилище."},
+}
+
+FILTER_MODELS = {
+    entity.name.lower(): entity.value
+    for entity in (
+        EntityType.NOMENCLATURE,
+        EntityType.NOMENCLATURE_GROUPS,
+        EntityType.MEASUREMENT_UNITS,
+        EntityType.TECHNOLOGICAL_MAPS,
+    )
 }
 
 REPORT_COLLECTIONS = {
@@ -124,6 +145,89 @@ def create_entity(entity_type: str, data: dict) -> dict:
         return SerializeFactory().convert(entity)
 
 
+@app.get(
+    "/filter-fields/{entity_type}",
+    summary="Получить поля фильтрации на выбранном уровне",
+    responses={
+        404: {"description": "Фильтрация коллекции недоступна."},
+        422: {"description": "Указан недопустимый путь к вложенной модели."},
+    },
+)
+def get_filter_fields(entity_type: str, path: str = "") -> FilterFieldsDto:
+    """Возвращает поля и связи выбранной модели с доступными операторами."""
+    model_type = FILTER_MODELS.get(entity_type)
+    if model_type is None:
+        raise NotFoundException(f"Фильтрация коллекции '{entity_type}' недоступна")
+
+    fields = Common.get_fields_at_path(model_type, path.split(".") if path else [])
+    if path and not fields:
+        raise ValidationException("path", f"Путь «{path}» не ведёт к вложенной модели")
+
+    prefix = f"{path}." if path else ""
+    filter_fields = []
+    nested = []
+    for name, types in sorted(fields.items()):
+        field = f"{prefix}{name}"
+        if str in types:
+            filter_fields.append(field)
+        if any(
+            isinstance(field_type, type) and issubclass(field_type, AbstractModel)
+            for field_type in types
+        ):
+            nested.append(field)
+    return FilterFieldsDto(
+        fields=filter_fields, nested=nested, operators=list(FilterType)
+    )
+
+
+@app.post(
+    "/entities/{entity_type}/filter",
+    summary="Отфильтровать объекты выбранной коллекции",
+    responses={404: {"description": "Фильтрация коллекции недоступна."}},
+)
+def filter_entities(entity_type: str, data: dict) -> list[dict]:
+    """Возвращает объекты коллекции, которые подходят под все условия запроса."""
+    model_type = FILTER_MODELS.get(entity_type)
+    if model_type is None:
+        raise NotFoundException(f"Фильтрация коллекции '{entity_type}' недоступна")
+    filter_dto = _validate_filter_request(data, model_type)
+
+    with storage_manager:
+        prototype = FilterPrototype(storage_manager.get_entities(entity_type))
+        return SerializeFactory().convert(prototype.clone(filter_dto).data)
+
+
+def _validate_filter_request(data: dict, model_type: type[AbstractModel]) -> FilterDto:
+    """Проверяет тело запроса и формирует ошибки для HTTP-ответа."""
+    try:
+        filter_dto = FilterDto.model_validate(data)
+    except ValidationError as ex:
+        errors = [
+            {**error, "loc": ("body", *error["loc"])}
+            for error in ex.errors(include_context=False, include_url=False)
+        ]
+        raise RequestValidationError(errors, body=data) from ex
+    _validate_filter_fields(filter_dto, model_type)
+    return filter_dto
+
+
+def _validate_filter_fields(
+    filter_dto: FilterDto, model_type: type[AbstractModel]
+) -> None:
+    """Проверяет пути фильтра и указывает позиции недопустимых полей в запросе."""
+    errors = [
+        {
+            "loc": ("body", "filters", index, "field"),
+            "msg": f"Value error, Поле «{field}» недоступно для фильтрации",
+            "type": "value_error",
+            "input": field,
+        }
+        for index, field in filter_dto.invalid_fields(model_type)
+    ]
+    if errors:
+        raise RequestValidationError(errors)
+
+
 @app.patch(
     "/entities/{entity_type}/{entity_id:path}",
     summary="Частично изменить сущность",
@@ -149,6 +253,19 @@ def delete_entity(entity_type: str, entity_id: str) -> Response:
     """Удаляет сущность, сохраняя связанные с ней вложенные объекты в коллекциях."""
     EntityService(storage_manager).delete(entity_type, entity_id)
     return Response(status_code=204)
+
+
+@app.post(
+    "/reports/turnover-balance", summary="Сформировать оборотно-сальдовую ведомость"
+)
+def get_turnover_balance(
+    filter_dto: TurnoverBalanceFilterDto,
+) -> list[TurnoverBalanceRow]:
+    """Возвращает остатки и обороты по складам и отобранным позициям."""
+    _validate_filter_fields(filter_dto, NomenclatureModel)
+    with storage_manager:
+        prototype = TurnoverBalancePrototype(storage_manager.stock_movements)
+        return prototype.clone(filter_dto).data
 
 
 @app.get("/reports/{entity_type:report_entity}/{code:path}")
