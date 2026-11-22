@@ -1,6 +1,7 @@
 import json
 import os
 from contextlib import suppress
+from datetime import datetime
 from pathlib import Path
 from threading import RLock
 from typing import Self
@@ -27,6 +28,7 @@ from Src.Models.nomenclature_model import NomenclatureModel
 from Src.Models.production_shop_model import ProductionShopModel
 from Src.Models.restaurant_model import RestaurantModel
 from Src.Models.settings_model import SettingsModel
+from Src.Models.stock_movement_model import StockMovementModel
 from Src.Models.technological_map_model import TechnologicalMapModel
 from Src.Models.warehouse_model import WarehouseModel
 
@@ -101,6 +103,11 @@ class StorageManager(AbstractManager):
     def warehouses(self) -> list[WarehouseModel]:
         """Возвращает склады."""
         return self.get_entities("warehouses")
+
+    @property
+    def stock_movements(self) -> list[StockMovementModel]:
+        """Возвращает записи журнала складских движений."""
+        return self.get_entities("stock_movements")
 
     @property
     def technological_maps(self) -> list[TechnologicalMapModel]:
@@ -339,6 +346,12 @@ class StorageManager(AbstractManager):
         warehouses = WarehouseModel.create_default_warehouses(
             restaurants, production_shops
         )
+        stock_movements = [
+            StockMovementModel.create(
+                nomenclature[0], warehouses[0], datetime(2026, 11, day), quantity
+            )
+            for day, quantity in [(1, 10), (2, 5), (3, -3)]
+        ]
         technological_map = TechnologicalMapModel.create_technological_map(
             groups, units
         )
@@ -349,6 +362,7 @@ class StorageManager(AbstractManager):
             *restaurants.values(),
             *production_shops.values(),
             *warehouses,
+            *stock_movements,
             technological_map,
         ]
 

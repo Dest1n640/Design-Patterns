@@ -18,6 +18,7 @@ from Src.Core.exception import (
 from Src.Core.filter_type import FilterType
 from Src.Core.report_type import ReportType
 from Src.Dtos.filter_dto import FilterDto, FilterFieldsDto
+from Src.Dtos.turnover_balance_dto import TurnoverBalanceFilterDto, TurnoverBalanceRow
 from Src.Logics.entity_request_adapter import EntityRequestAdapter
 from Src.Logics.entity_service import EntityService
 from Src.Logics.entity_type import EntityType
@@ -26,6 +27,8 @@ from Src.Logics.report_factory import ReportFactory
 from Src.Logics.serialize_factory import SerializeFactory
 from Src.Logics.settings_manager import SettingsManager
 from Src.Logics.storage_manager import StorageManager
+from Src.Logics.turnover_balance_prototype import TurnoverBalancePrototype
+from Src.Models.nomenclature_model import NomenclatureModel
 
 settings_manager = SettingsManager()
 settings_manager.read()
@@ -204,7 +207,14 @@ def _validate_filter_request(data: dict, model_type: type[AbstractModel]) -> Fil
             for error in ex.errors(include_context=False, include_url=False)
         ]
         raise RequestValidationError(errors, body=data) from ex
+    _validate_filter_fields(filter_dto, model_type)
+    return filter_dto
 
+
+def _validate_filter_fields(
+    filter_dto: FilterDto, model_type: type[AbstractModel]
+) -> None:
+    """Проверяет пути фильтра и указывает позиции недопустимых полей в запросе."""
     errors = [
         {
             "loc": ("body", "filters", index, "field"),
@@ -215,8 +225,7 @@ def _validate_filter_request(data: dict, model_type: type[AbstractModel]) -> Fil
         for index, field in filter_dto.invalid_fields(model_type)
     ]
     if errors:
-        raise RequestValidationError(errors, body=data)
-    return filter_dto
+        raise RequestValidationError(errors)
 
 
 @app.patch(
@@ -244,6 +253,19 @@ def delete_entity(entity_type: str, entity_id: str) -> Response:
     """Удаляет сущность, сохраняя связанные с ней вложенные объекты в коллекциях."""
     EntityService(storage_manager).delete(entity_type, entity_id)
     return Response(status_code=204)
+
+
+@app.post(
+    "/reports/turnover-balance", summary="Сформировать оборотно-сальдовую ведомость"
+)
+def get_turnover_balance(
+    filter_dto: TurnoverBalanceFilterDto,
+) -> list[TurnoverBalanceRow]:
+    """Возвращает остатки и обороты по складам и отобранным позициям."""
+    _validate_filter_fields(filter_dto, NomenclatureModel)
+    with storage_manager:
+        prototype = TurnoverBalancePrototype(storage_manager.stock_movements)
+        return prototype.clone(filter_dto).data
 
 
 @app.get("/reports/{entity_type:report_entity}/{code:path}")

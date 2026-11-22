@@ -9,6 +9,7 @@ from Src.Models.organization_model import OrganizationModel
 from Src.Models.premises_model import PremisesModel
 from Src.Models.production_shop_model import ProductionShopModel
 from Src.Models.restaurant_model import RestaurantModel
+from Src.Models.stock_movement_model import StockMovementModel
 from Src.Models.technological_map_model import TechnologicalMapModel
 from Src.Models.warehouse_model import WarehouseModel
 
@@ -28,3 +29,4 @@ class EntityType(Enum):
     PREMISES = PremisesModel
     DISHES = DishModel
     INGREDIENTS = IngredientModel
+    STOCK_MOVEMENTS = StockMovementModel

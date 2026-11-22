@@ -23,6 +23,7 @@ COLLECTIONS = [
     "restaurants",
     "production_shops",
     "warehouses",
+    "stock_movements",
     "technological_maps",
 ]
 ALL_COLLECTIONS = [
@@ -759,6 +760,7 @@ def test_storage_manager__first_start__all_ids_are_unique():
         *manager.restaurants,
         *manager.production_shops,
         *manager.warehouses,
+        *manager.stock_movements,
         *(warehouse.premises for warehouse in manager.warehouses),
         *manager.technological_maps,
         *(dish for tmap in manager.technological_maps for dish in tmap.dishes),

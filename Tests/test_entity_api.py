@@ -106,16 +106,23 @@ def entity_payloads() -> dict[str, dict]:
         "address": "Адрес",
         "square": 10,
     }
+    warehouse = {
+        "name": "Склад",
+        "premises": premises,
+        "warehouse_owner": {"type": "RestaurantModel", "name": "Владелец"},
+    }
     return {
         "measurement_units": unit,
         "nomenclature_groups": group,
         "nomenclature": position,
         "restaurants": {"name": "Ресторан"},
         "production_shops": {"name": "Цех"},
-        "warehouses": {
-            "name": "Склад",
-            "premises": premises,
-            "warehouse_owner": {"type": "RestaurantModel", "name": "Владелец"},
+        "warehouses": warehouse,
+        "stock_movements": {
+            "nomenclature": position | {"type": "NomenclatureModel"},
+            "warehouse": warehouse | {"type": "WarehouseModel"},
+            "occurred_at": "2026-11-01T08:00:00",
+            "quantity": 10,
         },
         "technological_maps": {"name": "Карта", "dishes": [dish]},
         "organizations": {
@@ -137,12 +144,15 @@ def test_entity_api__all_model_types__crud_lifecycle(api, entity_payloads, entit
     # Подготовка
     path = f"/entities/{entity_type}"
     payload = entity_payloads[entity_type]
+    changes = (
+        {"quantity": -11} if entity_type == "stock_movements" else {"name": "Новое имя"}
+    )
 
     # Действия
     created_status, created = api("POST", path, payload)
     entity_path = f"{path}/{created['id']}"
     read_status, stored = api("GET", entity_path)
-    updated_status, updated = api("PATCH", entity_path, {"name": "Новое имя"})
+    updated_status, updated = api("PATCH", entity_path, changes)
     deleted_status, deleted = api("DELETE", entity_path)
     missing_status, _ = api("GET", entity_path)
 
@@ -151,7 +161,7 @@ def test_entity_api__all_model_types__crud_lifecycle(api, entity_payloads, entit
     assert read_status == 200
     assert stored == created
     assert updated_status == 200
-    assert updated == created | {"name": "Новое имя"}
+    assert updated == created | changes
     assert deleted_status == 204
     assert deleted is None
     assert missing_status == 404
@@ -296,6 +306,81 @@ def test_entity_api__filter_renamed_property__uses_current_model(
     assert old_status == 422
     assert metadata_status == 200
     assert metadata["nested"] == ["dishes.components"]
+
+
+def test_entity_api__turnover_balance__filtered_period_calculated(api, entity_payloads):
+    """ОСВ считает обороты по складам и отделяет их от начального остатка."""
+    # Подготовка
+    storage = StorageManager()
+    storage.start(SettingsModel())
+    source = entity_payloads["stock_movements"]
+    movement_path = "/entities/stock_movements"
+    report_path = "/reports/turnover-balance"
+    status, opening = api("POST", movement_path, source)
+    assert status == 201
+    references = {name: opening[name] for name in ("warehouse", "nomenclature")}
+    for day, quantity in [(2, 5.5), (3, -3.2), (4, 20)]:
+        status, _ = api(
+            "POST",
+            movement_path,
+            references
+            | {"occurred_at": f"2026-11-0{day}T08:00:00", "quantity": quantity},
+        )
+        assert status == 201
+    other_status, other = api(
+        "POST",
+        movement_path,
+        source
+        | {
+            "warehouse": source["warehouse"] | {"name": "Резервный склад"},
+            "nomenclature": opening["nomenclature"],
+            "occurred_at": "2026-11-02T08:00:00",
+            "quantity": 2,
+        },
+    )
+    assert other_status == 201
+    storage.read()
+    payload = {
+        "start_date": "2026-11-02",
+        "end_date": "2026-11-03",
+        "filters": [
+            {"field": "group.name", "filter_type": "EQUALS", "value": "Группа"}
+        ],
+    }
+
+    # Действия
+    report_status, report = api("POST", report_path, payload)
+    empty_status, empty = api(
+        "POST",
+        report_path,
+        {"filters": [{"field": "id", "filter_type": "EQUALS", "value": "missing"}]},
+    )
+    invalid_status, _ = api("POST", report_path, payload | {"end_date": "2026-11-01"})
+    invalid_filter_status, invalid_filter = api(
+        "POST",
+        report_path,
+        {"filters": [{"field": "quantity", "filter_type": "EQUALS", "value": "10"}]},
+    )
+
+    # Проверки
+    assert report_status == empty_status == 200
+    assert empty == []
+    assert invalid_status == invalid_filter_status == 422
+    assert invalid_filter["detail"][0]["loc"] == ["body", "filters", 0, "field"]
+    totals = {
+        row["warehouse_id"]: (
+            row["opening_balance"],
+            row["receipts"],
+            row["issues"],
+            row["closing_balance"],
+        )
+        for row in report
+    }
+    assert totals == {
+        opening["warehouse"]["id"]: ("10", "5.5", "3.2", "12.3"),
+        other["warehouse"]["id"]: ("0", "2", "0", "2"),
+    }
+    assert {row["nomenclature_id"] for row in report} == {opening["nomenclature"]["id"]}
 
 
 @pytest.mark.parametrize("persistent", [False, True])

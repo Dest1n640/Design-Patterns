@@ -108,22 +108,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [filters]
-              properties:
-                filters:
-                  type: array
-                  items:
-                    type: object
-                    required: [field, filter_type, value]
-                    properties:
-                      field:
-                        type: string
-                      filter_type:
-                        type: string
-                        enum: [EQUALS, LIKE]
-                      value:
-                        type: string
+              $ref: '#/components/schemas/FilterRequest'
       responses:
         '200':
           description: Список подходящих объектов, пустой при отсутствии совпадений.
@@ -287,6 +272,47 @@ paths:
                   type: string
                 type: array
                 title: Response Get Report Formats Report Formats Get
+  /reports/turnover-balance:
+    post:
+      summary: Сформировать оборотно-сальдовую ведомость
+      description: >-
+        Фильтрует номенклатуру и считает остатки и обороты по каждой позиции
+        на каждом складе. Даты периода включены, движения до start_date входят
+        в начальный остаток. Без дат используется вся история.
+        Для записи движений используется POST /entities/stock_movements с полями
+        nomenclature, warehouse, occurred_at и quantity. Количество указывается
+        в единице номенклатуры со знаком плюс для прихода и минус для расхода.
+      operationId: get_turnover_balance_reports_turnover_balance_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/FilterRequest'
+              - type: object
+                properties:
+                  start_date:
+                    type: [string, 'null']
+                    format: date
+                  end_date:
+                    type: [string, 'null']
+                    format: date
+            example:
+              filters: [{field: name, filter_type: LIKE, value: мука}]
+              start_date: '2026-11-02'
+              end_date: '2026-11-03'
+      responses:
+        '200':
+          description: Строки ведомости. Количества передаются десятичными строками.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TurnoverBalanceRow'
+        '422':
+          $ref: '#/components/responses/InvalidEntity'
   /reports/{report_type}/{entity_type}/{code}:
     get:
       summary: Получить отчёт в указанном формате
@@ -476,6 +502,46 @@ components:
             - $ref: '#/components/schemas/EntityError'
             - $ref: '#/components/schemas/HTTPValidationError'
   schemas:
+    FilterRequest:
+      type: object
+      required: [filters]
+      properties:
+        filters:
+          type: array
+          items:
+            type: object
+            required: [field, filter_type, value]
+            properties:
+              field:
+                type: string
+              filter_type:
+                type: string
+                enum: [EQUALS, LIKE]
+              value:
+                type: string
+    TurnoverBalanceRow:
+      type: object
+      required: [nomenclature_id, nomenclature_name, warehouse_id, warehouse_name,
+                 unit_name, opening_balance, receipts, issues, closing_balance]
+      properties:
+        nomenclature_id:
+          type: string
+        nomenclature_name:
+          type: string
+        warehouse_id:
+          type: string
+        warehouse_name:
+          type: string
+        unit_name:
+          type: string
+        opening_balance:
+          type: string
+        receipts:
+          type: string
+        issues:
+          type: string
+        closing_balance:
+          type: string
     Entity:
       type: object
       required:
