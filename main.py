@@ -9,6 +9,7 @@ from starlette.convertors import StringConvertor, register_url_convertor
 
 from Src.Core.abstract_model import AbstractModel
 from Src.Core.common import Common
+from Src.Core.event_type import EventType
 from Src.Core.exception import (
     ConflictException,
     NotFoundException,
@@ -23,6 +24,7 @@ from Src.Logics.entity_request_adapter import EntityRequestAdapter
 from Src.Logics.entity_service import EntityService
 from Src.Logics.entity_type import EntityType
 from Src.Logics.filter_prototype import FilterPrototype
+from Src.Logics.Logger import events
 from Src.Logics.report_factory import ReportFactory
 from Src.Logics.serialize_factory import SerializeFactory
 from Src.Logics.settings_manager import SettingsManager
@@ -69,6 +71,23 @@ class ReportEntityConvertor(StringConvertor):
 
 
 register_url_convertor("report_entity", ReportEntityConvertor())
+
+
+@app.middleware("http")
+async def log_request(request: Request, call_next) -> Response:
+    """Публикует метод, путь и статус ответа для каждого HTTP-запроса."""
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        events.publish(
+            EventType.WEB_METHOD_CALLED,
+            method=request.method,
+            path=request.scope["path"],
+            status=status,
+        )
 
 
 @app.exception_handler(NotFoundException)
