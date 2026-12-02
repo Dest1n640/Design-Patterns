@@ -10,6 +10,7 @@ from urllib.parse import unquote
 
 import pytest
 
+from Src.Core.exception import PersistenceException
 from Src.Core.named_model import NamedModel
 from Src.Core.report_type import ReportType
 from Src.Core.validation import Validation
@@ -1178,3 +1179,72 @@ def test_entity_api__save_failure__service_error_and_retry(
     assert failed_models == []
     assert retry_status == 201
     assert saved["nomenclature_groups"] == [created]
+
+
+def test_entity_api__failed_save__only_http_failure_logged(api, journal, monkeypatch):
+    storage = StorageManager()
+    monkeypatch.setattr(
+        storage,
+        "apply_changes",
+        Mock(side_effect=PersistenceException("Ошибка записи")),
+    )
+    path = "/entities/nomenclature_groups"
+    assert api("POST", path, {"name": "Группа"})[0] == 503
+    assert [(e["event_type"], e["details"]) for e in journal()] == [
+        ("web_method_called", {"method": "POST", "path": path, "status": 503})
+    ]
+
+
+def test_entity_api__unhandled_exception__http_500_logged(api, journal, monkeypatch):
+    monkeypatch.setattr(
+        StorageManager(), "get_entity_types", Mock(side_effect=RuntimeError("Ошибка"))
+    )
+    with pytest.raises(RuntimeError, match="Ошибка"):
+        api("GET", "/entities?name=example")
+    assert [e["details"] for e in journal()] == [
+        {"method": "GET", "path": "/entities", "status": 500}
+    ]
+
+
+def test_entity_api__stock_operations__events_written(api, entity_payloads, journal):
+    """Движения, чтения и HTTP-статусы попадают в журнал через наблюдателя."""
+    path = "/entities/stock_movements"
+    item = f"{path}/movement"
+    payload = entity_payloads["stock_movements"] | {"id": "movement"}
+    assert api("POST", path, payload)[0] == 201
+    assert api("GET", path)[0] == 200
+    assert api("GET", item)[0] == 200
+    assert api("PATCH", item, {"quantity": -4})[0] == 200
+    assert api("PATCH", item, {"quantity": 0})[0] == 422
+    assert api("DELETE", item)[0] == 204
+    assert api("GET", item)[0] == 404
+
+    records = journal()
+    web = [e["details"] for e in records if e["event_type"] == "web_method_called"]
+    assert [(e["method"], e["path"], e["status"]) for e in web] == [
+        ("POST", path, 201),
+        ("GET", path, 200),
+        ("GET", item, 200),
+        ("PATCH", item, 200),
+        ("PATCH", item, 422),
+        ("DELETE", item, 204),
+        ("GET", item, 404),
+    ]
+    stock = [
+        e["details"] for e in records if e["event_type"] == "stock_movement_changed"
+    ]
+    assert [(e["operation"], e["quantity"]) for e in stock] == [
+        ("entity_created", 10),
+        ("entity_updated", -4),
+        ("entity_deleted", -4),
+    ]
+    assert all(e["warehouse_id"] and e["nomenclature_id"] for e in stock)
+    crud = [
+        e["event_type"] for e in records if e["details"].get("entity_id") == "movement"
+    ]
+    assert {"entity_created", "entity_read", "entity_updated", "entity_deleted"} <= set(
+        crud
+    )
+    assert any(
+        e["details"] == {"entity_type": "stock_movements", "count": 1} for e in records
+    )
