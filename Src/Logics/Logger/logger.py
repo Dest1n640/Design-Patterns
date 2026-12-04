@@ -7,7 +7,7 @@ from Src.Core.abstract_observer import AbstractObserver
 from Src.Dtos.log_event import LogEvent
 
 
-class Logger(AbstractObserver):
+class Logger(AbstractObserver[LogEvent]):
     """Дописывает каждое событие в файловый журнал в формате JSON Lines."""
 
     def __init__(self, path: Path) -> None:
