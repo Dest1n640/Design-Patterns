@@ -1,8 +1,11 @@
 from Src.Core.abstract_model import AbstractModel
 from Src.Core.common import Common
+from Src.Core.event_type import EventType
 from Src.Core.exception import ConflictException, ValidationException
 from Src.Logics.entity_type import EntityType
+from Src.Logics.Logger import events
 from Src.Logics.storage_manager import StorageManager
+from Src.Models.stock_movement_model import StockMovementModel
 
 
 class EntityService:
@@ -21,6 +24,8 @@ class EntityService:
                 raise ConflictException("id", "Сущность с таким кодом уже существует")
             created = self._resolve(model, models, {}, set())
             self._storage.apply_changes(list(models.values()), [])
+            for model in models.values():
+                self._publish_change(EventType.ENTITY_CREATED, model)
             return created
 
     def update(
@@ -47,6 +52,11 @@ class EntityService:
             except Exception:
                 original.replace_state(previous)
                 raise
+            for model in models.values():
+                if model is original:
+                    self._publish_change(EventType.ENTITY_UPDATED, model, entity_id)
+                else:
+                    self._publish_change(EventType.ENTITY_CREATED, model)
             return original
 
     def delete(self, entity_type: str, entity_id: str) -> None:
@@ -55,6 +65,29 @@ class EntityService:
             model = self._storage.get_entity(entity_type, entity_id)
             self._ensure_unreferenced(model)
             self._storage.apply_changes([], [model])
+            self._publish_change(EventType.ENTITY_DELETED, model)
+
+    @staticmethod
+    def _publish_change(
+        operation: EventType, model: AbstractModel, previous_id: str | None = None
+    ) -> None:
+        details = {
+            "entity_type": EntityType(type(model)).name.lower(),
+            "entity_id": model.id,
+        }
+        if previous_id is not None and previous_id != model.id:
+            details["previous_id"] = previous_id
+        events.publish(operation, **details)
+        if isinstance(model, StockMovementModel):
+            events.publish(
+                EventType.STOCK_MOVEMENT_CHANGED,
+                **details,
+                operation=operation,
+                warehouse_id=model.warehouse.id,
+                nomenclature_id=model.nomenclature.id,
+                quantity=model.quantity,
+                movement_at=model.occurred_at.isoformat(),
+            )
 
     def _resolve(
         self,

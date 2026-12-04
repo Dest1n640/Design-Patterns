@@ -362,3 +362,25 @@ def test_settings_manager__invalid_model_tags__previous_settings_kept(
     # Проверки
     assert manager.settings is original
     assert manager.is_loaded
+
+
+def test_settings_manager__edits_and_reload__only_changed_parameters_logged(
+    settings_data, tmp_path, journal
+):
+    """Журнал содержит имена изменённых параметров при присваивании и перечитывании."""
+    manager = _build_loaded_manager()
+    manager.read()
+    manager.settings.boss_name = "Новый руководитель"
+    manager.settings.boss_name = " Новый руководитель "
+    with pytest.raises(ValidationException):
+        manager.settings.boss_name = ""
+    settings_data["boss_name"] = manager.settings.boss_name
+    settings_data["organization"]["name"] = "Новая организация"
+    file_name = _write_json(tmp_path, settings_data)
+    manager.read(file_name)
+    manager.read(file_name)
+
+    assert [record["details"] for record in journal()] == [
+        {"field": "boss_name"},
+        {"field": "organization"},
+    ]

@@ -9,6 +9,8 @@ import pytest
 from Src.Core.abstract_model import AbstractModel
 from Src.Core.named_model import NamedModel
 from Src.Core.validation import Validation
+from Src.Logics.Logger import events
+from Src.Logics.Logger.logger import Logger
 from Src.Logics.settings_manager import SettingsManager
 from Src.Logics.storage_manager import StorageManager
 from Src.Models.measurement_unit_model import MeasurementUnitModel
@@ -76,6 +78,19 @@ def reset_singletons(tmp_path, monkeypatch) -> None:
     SettingsManager._instance = None
     StorageManager._instance = None
     monkeypatch.setattr(StorageManager, "_PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(events, "_observers", [])
+
+
+@pytest.fixture
+def journal(tmp_path):
+    """Читает события из отдельного журнала текущего теста."""
+    path = tmp_path / "application.jsonl"
+    events.subscribe(Logger(path))
+
+    def read():
+        return [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+
+    return read
 
 
 @pytest.fixture
