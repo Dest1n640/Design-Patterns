@@ -1,5 +1,4 @@
 from Src.Core.abstract_model import AbstractModel
-from Src.Core.common import Common
 from Src.Core.event_type import EventType
 from Src.Core.exception import ConflictException, ValidationException
 from Src.Core.observable import Observable
@@ -8,6 +7,7 @@ from Src.Logics.entity_type import EntityType
 from Src.Logics.Logger import events
 from Src.Logics.recipe_cleanup_observer import RecipeCleanupObserver
 from Src.Logics.storage_manager import StorageManager
+from Src.Models.nomenclature_model import NomenclatureModel
 from Src.Models.recipe_component import RecipeComponent
 from Src.Models.stock_movement_model import StockMovementModel
 
@@ -29,6 +29,7 @@ class EntityService(Observable[EntityDeletion]):
             if self._storage.find_model(model.id) is not None:
                 raise ConflictException("id", "Сущность с таким кодом уже существует")
             created = self._resolve(model, models, {}, set())
+            self._bind_nomenclature(models)
             self._storage.apply_changes(list(models.values()), [])
             for model in models.values():
                 self._publish_change(EventType.ENTITY_CREATED, model)
@@ -50,6 +51,7 @@ class EntityService(Observable[EntityDeletion]):
                     raise ConflictException("id", "Код уже занят другой сущностью")
                 self._ensure_unreferenced(original)
             updated = self._resolve(replacement, models, {}, set(), original)
+            self._bind_nomenclature(models)
             previous = original.clone()
             original.replace_state(updated)
             models[original.id] = original
@@ -135,10 +137,8 @@ class EntityService(Observable[EntityDeletion]):
             return memo[id(value)]
         visiting.add(id(value))
         fields = {
-            field: self._resolve(
-                getattr(value, field), models, memo, visiting, excluded_model
-            )
-            for field in Common.get_field_types(type(value))
+            field: self._resolve(field_value, models, memo, visiting, excluded_model)
+            for field, field_value in value.field_values().items()
         }
         visiting.remove(id(value))
         existing = models.get(value.id)
@@ -159,12 +159,23 @@ class EntityService(Observable[EntityDeletion]):
         model = value.clone()
         for field, resolved in fields.items():
             setattr(model, field, resolved)
-        if isinstance(model, RecipeComponent) and model.nomenclature is None:
-            model.bind_nomenclature(self._storage.nomenclature)
         model.validate()
         models[model.id] = model
         memo[id(value)] = model
         return model
+
+    def _bind_nomenclature(self, models: dict[str, AbstractModel]) -> None:
+        components = [
+            item
+            for item in models.values()
+            if isinstance(item, RecipeComponent) and item.needs_nomenclature()
+        ]
+        if components:
+            catalog = self._storage.nomenclature + [
+                item for item in models.values() if type(item) is NomenclatureModel
+            ]
+            for component in components:
+                component.bind_nomenclature(catalog)
 
     @staticmethod
     def _same_value(first: object, second: object) -> bool:

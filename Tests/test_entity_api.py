@@ -1248,7 +1248,7 @@ def test_entity_api__stock_operations__events_written(api, entity_payloads, jour
 
 
 def test_entity_api__delete_position__legacy_recipe_requires_unambiguous_link(
-    api, entity_payloads, journal
+    api, entity_payloads, journal, tmp_path
 ):
     """При совпадении реквизитов точную позицию для строки можно указать через API."""
     # Подготовка
@@ -1268,7 +1268,10 @@ def test_entity_api__delete_position__legacy_recipe_requires_unambiguous_link(
                 "type": "DishModel",
                 "name": "Блюдо",
                 "recipe": "Смешать",
-                "ingredients": [ingredient],
+                "ingredients": [
+                    ingredient,
+                    ingredient | {"id": "other", "nomenclature": second},
+                ],
             }
         ],
     }
@@ -1276,6 +1279,12 @@ def test_entity_api__delete_position__legacy_recipe_requires_unambiguous_link(
     path = f"/entities/nomenclature/{first['id']}"
 
     # Действия
+    assert "nomenclature" not in api("GET", "/entities/ingredients/row")[1]
+    assert api("GET", "/entities/ingredients/other")[1]["nomenclature"] == second
+    storage = StorageManager()
+    snapshot = str(tmp_path / "recipes.json")
+    storage.save(snapshot)
+    storage.read(snapshot)
     conflict, _ = api("DELETE", path)
     before = api("GET", "/entities/technological_maps")[1]
     status, _ = api("PATCH", "/entities/ingredients/row", {"nomenclature": first})
@@ -1285,10 +1294,40 @@ def test_entity_api__delete_position__legacy_recipe_requires_unambiguous_link(
     # Проверки
     assert conflict == 409 and before[0]["dishes"][0]["ingredients"][0]["id"] == "row"
     assert status == 200 and deleted == 204
-    assert after[0]["dishes"][0]["ingredients"] == []
+    assert [i["id"] for i in after[0]["dishes"][0]["ingredients"]] == ["other"]
     assert api("GET", f"/entities/nomenclature/{second['id']}")[0] == 200
     assert [
         e["details"]["removed_count"]
         for e in journal()
         if e["event_type"] == "recipe_cleaned"
     ] == [1]
+
+
+def test_entity_api__detached_ingredients__survive_position_deletion(
+    api, entity_payloads, tmp_path
+):
+    payload = entity_payloads["ingredients"]
+    _, detached = api("POST", "/entities/ingredients", payload | {"nomenclature": None})
+    position = {
+        key: value
+        for key, value in detached.items()
+        if key not in {"id", "type", "nomenclature", "netto", "brutto"}
+    }
+    _, position = api("POST", "/entities/nomenclature", position)
+    dish = entity_payloads["dishes"] | {
+        "ingredients": [detached, detached | {"id": "linked", "nomenclature": position}]
+    }
+    status, created = api("POST", "/entities/dishes", dish)
+    assert status == 201
+    path = "/entities/ingredients/linked"
+    status, updated = api("PATCH", path, {"nomenclature": None})
+    assert status == 200 and updated["nomenclature"] is None
+
+    storage = StorageManager()
+    snapshot = str(tmp_path / "recipes.json")
+    storage.save(snapshot)
+    storage.read(snapshot)
+    assert api("GET", path)[1]["nomenclature"] is None
+    assert api("DELETE", f"/entities/nomenclature/{position['id']}")[0] == 204
+    remaining = api("GET", f"/entities/dishes/{created['id']}")[1]["ingredients"]
+    assert remaining == [detached, updated]

@@ -27,7 +27,7 @@ class RecipeCleanupObserver(AbstractObserver[EntityDeletion]):
             if item.nomenclature is position:
                 event.edit(item).nomenclature = None
                 removed_ids.add(item.id)
-            elif item.nomenclature is None and item.matches_position(position):
+            elif item.needs_nomenclature() and item.matches_position(position):
                 if sum(item.matches_position(other) for other in catalog) > 1:
                     ambiguous_ids.add(item.id)
                 else:

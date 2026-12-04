@@ -3,7 +3,11 @@ from shutil import copyfile
 
 import pytest
 
-from Src.Core.exception import ConflictException, PersistenceException
+from Src.Core.exception import (
+    ConflictException,
+    PersistenceException,
+    ValidationException,
+)
 from Src.Logics.entity_service import EntityService
 from Src.Logics.storage_manager import StorageManager
 from Src.Models.dish_model import DishModel
@@ -137,3 +141,16 @@ def test_cleanup__delete_failure__recipes_and_file_preserved(
     assert not any(
         e["event_type"] in ("recipe_cleaned", "entity_deleted") for e in journal()
     )
+
+
+def test_service__missing_ingredients__dish_rejected():
+    storage = StorageManager()
+    dish = DishModel()
+    dish.name = "Смесь"
+    dish.recipe = "Смешать"
+
+    with pytest.raises(ValidationException) as error:
+        EntityService(storage).create(dish)
+
+    assert error.value.field == "ingredients"
+    assert storage.find_model(dish.id) is None

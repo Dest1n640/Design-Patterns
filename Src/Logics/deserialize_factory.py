@@ -52,7 +52,7 @@ class DeserializeFactory(AbstractConvertor):
         }
         legacy_components = []
         result = self._convert(source, models, legacy_components)
-        if legacy_components:
+        if legacy_components and self.__find_model is None:
             positions = [
                 model for model in models.values() if type(model) is NomenclatureModel
             ]
@@ -119,6 +119,7 @@ class DeserializeFactory(AbstractConvertor):
                 type(existing) is model_class
                 and isinstance(model, RecipeComponent)
                 and "nomenclature" not in source
+                and not existing.needs_nomenclature()
             ):
                 model.nomenclature = existing.nomenclature
             serializer = SerializeFactory()

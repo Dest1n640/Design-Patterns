@@ -71,11 +71,11 @@ class DishModel(NamedModel, RecipeComponent):
             PositionType.SEMI_FINISHED,
         )
 
-    def validate(self) -> None:
+    def field_values(self) -> dict[str, object]:
         """Требует явно заданный состав, включая пустой после удаления ингредиентов."""
         if self.__ingredients is None:
             raise ValidationException("ingredients", self._INGREDIENTS_ERROR)
-        super().validate()
+        return super().field_values()
 
     def calculate_netto(self) -> int | float:
         """Возвращает вес нетто блюда; вложенные блюда считаются рекурсивно."""

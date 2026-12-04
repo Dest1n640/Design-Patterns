@@ -4,6 +4,7 @@ from Src.Logics.Convertors.collection_serialize import CollectionSerialize
 from Src.Logics.Convertors.datetime_serialize import DatetimeSerialize
 from Src.Logics.Convertors.enum_serialize import EnumSerialize
 from Src.Logics.Convertors.reference_serialize import ReferenceSerialize
+from Src.Models.recipe_component import RecipeComponent
 
 
 class SerializeFactory(AbstractConvertor):
@@ -27,4 +28,6 @@ class SerializeFactory(AbstractConvertor):
         result = {"type": type(source).__name__}
         for convertor in self.__convertors:
             result.update(convertor.convert(source))
+        if isinstance(source, RecipeComponent) and source.needs_nomenclature():
+            del result["nomenclature"]
         return result
