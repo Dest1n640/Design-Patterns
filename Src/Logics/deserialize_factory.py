@@ -12,6 +12,8 @@ from Src.Logics.Convertors.enum_deserialize import EnumDeserialize
 from Src.Logics.Convertors.reference_deserialize import ReferenceDeserialize
 from Src.Logics.entity_type import EntityType
 from Src.Logics.serialize_factory import SerializeFactory
+from Src.Models.nomenclature_model import NomenclatureModel
+from Src.Models.recipe_component import RecipeComponent
 from Src.Models.settings_model import SettingsModel
 
 
@@ -48,13 +50,27 @@ class DeserializeFactory(AbstractConvertor):
             for model in existing_models or []
             if model is not self.__excluded_model
         }
-        result = self._convert(source, models)
+        legacy_components = []
+        result = self._convert(source, models, legacy_components)
+        if legacy_components:
+            positions = [
+                model for model in models.values() if type(model) is NomenclatureModel
+            ]
+            for component in legacy_components:
+                component.bind_nomenclature(positions)
         self.__models = models
         return result
 
-    def _convert(self, source: object, models: dict[str, AbstractModel]) -> object:
+    def _convert(
+        self,
+        source: object,
+        models: dict[str, AbstractModel],
+        legacy_components: list[RecipeComponent],
+    ) -> object:
         """Рекурсивно восстанавливает данные в пределах одного графа моделей."""
-        convert = partial(self._convert, models=models)
+        convert = partial(
+            self._convert, models=models, legacy_components=legacy_components
+        )
         if isinstance(source, list):
             return CollectionDeserialize(convert).convert(source)
         if not isinstance(source, dict):
@@ -99,6 +115,12 @@ class DeserializeFactory(AbstractConvertor):
             if existing is self.__excluded_model:
                 existing = None
         if existing is not None:
+            if (
+                type(existing) is model_class
+                and isinstance(model, RecipeComponent)
+                and "nomenclature" not in source
+            ):
+                model.nomenclature = existing.nomenclature
             serializer = SerializeFactory()
             if type(existing) is not model_class or (
                 serializer.convert(existing) != serializer.convert(model)
@@ -109,4 +131,6 @@ class DeserializeFactory(AbstractConvertor):
             models[model.id] = existing
             return existing
         models[model.id] = model
+        if isinstance(model, RecipeComponent) and "nomenclature" not in source:
+            legacy_components.append(model)
         return model

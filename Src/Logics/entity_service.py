@@ -2,18 +2,24 @@ from Src.Core.abstract_model import AbstractModel
 from Src.Core.common import Common
 from Src.Core.event_type import EventType
 from Src.Core.exception import ConflictException, ValidationException
+from Src.Core.observable import Observable
+from Src.Dtos.entity_deletion import EntityDeletion
 from Src.Logics.entity_type import EntityType
 from Src.Logics.Logger import events
+from Src.Logics.recipe_cleanup_observer import RecipeCleanupObserver
 from Src.Logics.storage_manager import StorageManager
+from Src.Models.recipe_component import RecipeComponent
 from Src.Models.stock_movement_model import StockMovementModel
 
 
-class EntityService:
+class EntityService(Observable[EntityDeletion]):
     """Выполняет операции над моделями с проверкой связей и сохранением изменений."""
 
     def __init__(self, storage: StorageManager) -> None:
         """Принимает хранилище моделей для выполнения операций."""
+        super().__init__()
         self._storage = storage
+        self.subscribe(RecipeCleanupObserver(storage))
 
     def create(self, model: AbstractModel) -> AbstractModel:
         """Создаёт модель и вложенные объекты с едиными экземплярами по коду."""
@@ -60,12 +66,24 @@ class EntityService:
             return original
 
     def delete(self, entity_type: str, entity_id: str) -> None:
-        """Удаляет модель без входящих ссылок, сохраняя её вложенные объекты."""
+        """Сохраняет удаление и изменения подписчиков одной операцией."""
         with self._storage:
             model = self._storage.get_entity(entity_type, entity_id)
-            self._ensure_unreferenced(model)
-            self._storage.apply_changes([], [model])
+            deletion = EntityDeletion(model)
+            self.notify(deletion)
+            originals = [original for original, _ in deletion.replacements.values()]
+            snapshots = [original.clone() for original in originals]
+            try:
+                for original, updated in deletion.replacements.values():
+                    original.replace_state(updated)
+                self._storage.apply_changes(originals, [model, *snapshots])
+            except Exception:
+                for original, snapshot in zip(originals, snapshots, strict=True):
+                    original.replace_state(snapshot)
+                raise
             self._publish_change(EventType.ENTITY_DELETED, model)
+            for event_type, details in deletion.logs:
+                events.publish(event_type, **details)
 
     @staticmethod
     def _publish_change(
@@ -141,6 +159,8 @@ class EntityService:
         model = value.clone()
         for field, resolved in fields.items():
             setattr(model, field, resolved)
+        if isinstance(model, RecipeComponent) and model.nomenclature is None:
+            model.bind_nomenclature(self._storage.nomenclature)
         model.validate()
         models[model.id] = model
         memo[id(value)] = model

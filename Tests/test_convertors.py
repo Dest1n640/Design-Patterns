@@ -264,7 +264,7 @@ def test_serialize_factory__composite__structure_kept(groups, units):
     # Проверки
     assert set(result) == {"type", "dishes", "id", "name"}
     dough, pizza = result["dishes"]
-    assert set(dough) == {"type", "id", "ingredients", "name", "recipe"}
+    assert set(dough) == {"type", "id", "ingredients", "name", "nomenclature", "recipe"}
     assert pizza["ingredients"][0] == dough
     assert dough["ingredients"][0] == {
         "type": "IngredientModel",
@@ -275,6 +275,7 @@ def test_serialize_factory__composite__structure_kept(groups, units):
         "measurement_unit": factory.convert(units["грамм"]),
         "name": "Мука пшеничная",
         "netto": 150,
+        "nomenclature": None,
         "position_type": "raw_material",
     }
 

@@ -365,6 +365,10 @@ class StorageManager(AbstractManager):
         technological_map = TechnologicalMapModel.create_technological_map(
             groups, units
         )
+        for dish in technological_map.dishes:
+            dish.bind_nomenclature(nomenclature)
+            for item in dish.ingredients:
+                item.bind_nomenclature(nomenclature)
         return [
             *units.values(),
             *groups.values(),
