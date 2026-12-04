@@ -10,6 +10,7 @@ from uuid import uuid4
 from Src.Core.abstract_manager import AbstractManager
 from Src.Core.abstract_model import AbstractModel
 from Src.Core.common import Common
+from Src.Core.event_type import EventType
 from Src.Core.exception import (
     ConflictException,
     NotFoundException,
@@ -20,6 +21,7 @@ from Src.Core.named_model import NamedModel
 from Src.Core.validation import Validation
 from Src.Logics.deserialize_factory import DeserializeFactory
 from Src.Logics.entity_type import EntityType
+from Src.Logics.Logger import events
 from Src.Logics.model_index import ModelIndex
 from Src.Logics.serialize_factory import SerializeFactory
 from Src.Models.measurement_unit_model import MeasurementUnitModel
@@ -121,18 +123,26 @@ class StorageManager(AbstractManager):
     def get_entities(self, entity_type: str) -> list[AbstractModel]:
         """Возвращает сохранённые модели коллекции для чтения."""
         with self._lock:
-            return list(self._get_collection(entity_type).values())
+            models = list(self._get_collection(entity_type).values())
+            events.publish(
+                EventType.ENTITY_READ, entity_type=entity_type, count=len(models)
+            )
+            return models
 
     def get_entity(self, entity_type: str, entity_id: str) -> AbstractModel:
         """Возвращает сохранённую модель по идентификатору для чтения."""
         with self._lock:
             collection = self._get_collection(entity_type)
             try:
-                return collection[entity_id]
+                model = collection[entity_id]
             except KeyError as ex:
                 raise NotFoundException(
                     f"Сущность '{entity_type}' с кодом '{entity_id}' не найдена"
                 ) from ex
+            events.publish(
+                EventType.ENTITY_READ, entity_type=entity_type, entity_id=entity_id
+            )
+            return model
 
     def get_all_models(self) -> list[AbstractModel]:
         """Возвращает сохранённые модели всех коллекций для чтения."""
