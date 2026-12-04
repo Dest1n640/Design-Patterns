@@ -31,7 +31,6 @@ def _notify_change(setter):
 class SettingsModel(AbstractModel):
     """Класс модели настроек приложения."""
 
-    # Подписка принадлежит экземпляру и не переносится при clone/replace_state.
     __slots__ = ("on_change",)
 
     def __init__(self) -> None:
