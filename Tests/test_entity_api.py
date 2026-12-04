@@ -1211,25 +1211,22 @@ def test_entity_api__stock_operations__events_written(api, entity_payloads, jour
     path = "/entities/stock_movements"
     item = f"{path}/movement"
     payload = entity_payloads["stock_movements"] | {"id": "movement"}
-    assert api("POST", path, payload)[0] == 201
-    assert api("GET", path)[0] == 200
-    assert api("GET", item)[0] == 200
-    assert api("PATCH", item, {"quantity": -4})[0] == 200
-    assert api("PATCH", item, {"quantity": 0})[0] == 422
-    assert api("DELETE", item)[0] == 204
-    assert api("GET", item)[0] == 404
-
+    expected_web = []
+    for method, url, body, status in [
+        ("POST", path, payload, 201),
+        ("GET", path, None, 200),
+        ("GET", item, None, 200),
+        ("PATCH", item, {"quantity": -4}, 200),
+        ("PATCH", item, {"quantity": 0}, 422),
+        ("DELETE", item, None, 204),
+        ("GET", item, None, 404),
+    ]:
+        assert api(method, url, body)[0] == status
+        expected_web.append({"method": method, "path": url, "status": status})
     records = journal()
+
     web = [e["details"] for e in records if e["event_type"] == "web_method_called"]
-    assert [(e["method"], e["path"], e["status"]) for e in web] == [
-        ("POST", path, 201),
-        ("GET", path, 200),
-        ("GET", item, 200),
-        ("PATCH", item, 200),
-        ("PATCH", item, 422),
-        ("DELETE", item, 204),
-        ("GET", item, 404),
-    ]
+    assert web == expected_web
     stock = [
         e["details"] for e in records if e["event_type"] == "stock_movement_changed"
     ]

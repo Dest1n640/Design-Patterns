@@ -376,8 +376,9 @@ def test_settings_manager__edits_and_reload__only_changed_parameters_logged(
         manager.settings.boss_name = ""
     settings_data["boss_name"] = manager.settings.boss_name
     settings_data["organization"]["name"] = "Новая организация"
-    manager.read(_write_json(tmp_path, settings_data))
-    manager.read(_write_json(tmp_path, settings_data))
+    file_name = _write_json(tmp_path, settings_data)
+    manager.read(file_name)
+    manager.read(file_name)
 
     assert [record["details"] for record in journal()] == [
         {"field": "boss_name"},

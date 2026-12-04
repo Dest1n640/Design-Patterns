@@ -13,15 +13,17 @@ def _notify_change(setter):
 
     @wraps(setter)
     def set_value(settings, value):
+        on_change = settings.on_change
+        if on_change is None:
+            return setter(settings, value)
         previous = getattr(settings, field)
         setter(settings, value)
         current = getattr(settings, field)
-        if settings.on_change is not None:
-            if isinstance(current, OrganizationModel):
-                previous = vars(previous) if previous is not None else None
-                current = vars(current)
-            if previous != current:
-                settings.on_change(field)
+        if isinstance(current, OrganizationModel):
+            previous = vars(previous) if previous is not None else None
+            current = vars(current)
+        if previous != current:
+            on_change(field)
 
     return set_value
 

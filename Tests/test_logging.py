@@ -23,7 +23,7 @@ def test_publisher__subscription_and_removal__each_subscriber_notified_once():
     event = first.handle.call_args.args[0]
     assert event is second.handle.call_args_list[0].args[0]
     assert event.details == {"entity_id": "1"}
-    assert isinstance(event.occurred_at, datetime) and event.occurred_at.tzinfo
+    assert event.occurred_at.tzinfo is UTC
     assert second.handle.call_args.args[0].event_type == EventType.ENTITY_DELETED
 
 
