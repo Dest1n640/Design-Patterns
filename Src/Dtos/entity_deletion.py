@@ -14,8 +14,9 @@ class EntityDeletion:
     )
     logs: list[tuple[EventType, dict[str, str | int]]] = field(default_factory=list)
 
-    def edit[T: AbstractModel](self, model: T) -> T:
-        """Возвращает рабочую копию, общую для изменений одной модели."""
+    def set_field(self, model: AbstractModel, field_name: str, value: object) -> None:
+        """Изменяет поле в рабочей копии модели."""
         if model.id not in self.replacements:
             self.replacements[model.id] = (model, model.clone())
-        return self.replacements[model.id][1]
+        _, updated = self.replacements[model.id]
+        setattr(updated, field_name, value)

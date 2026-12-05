@@ -12,7 +12,7 @@ from Src.Models.recipe_component import RecipeComponent
 from Src.Models.stock_movement_model import StockMovementModel
 
 
-class EntityService(Observable[EntityDeletion]):
+class EntityService(Observable):
     """Выполняет операции над моделями с проверкой связей и сохранением изменений."""
 
     def __init__(self, storage: StorageManager) -> None:

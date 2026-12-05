@@ -6,15 +6,17 @@ from Src.Logics.storage_manager import StorageManager
 from Src.Models.nomenclature_model import NomenclatureModel
 
 
-class RecipeCleanupObserver(AbstractObserver[EntityDeletion]):
+class RecipeCleanupObserver(AbstractObserver):
     """Готовит очистку состава блюд перед удалением позиции справочника."""
 
     def __init__(self, storage: StorageManager) -> None:
         """Использует те же коллекции, в которых выполняется удаление."""
         self._storage = storage
 
-    def handle(self, event: EntityDeletion) -> None:
+    def handle(self, event: object) -> None:
         """Отвязывает строки ингредиентов и убирает их из всех блюд."""
+        if not isinstance(event, EntityDeletion):
+            return
         position = event.model
         if type(position) is not NomenclatureModel:
             return
@@ -25,7 +27,7 @@ class RecipeCleanupObserver(AbstractObserver[EntityDeletion]):
         catalog = self._storage.nomenclature
         for item in [*self._storage.get_entities("ingredients"), *dishes]:
             if item.nomenclature is position:
-                event.edit(item).nomenclature = None
+                event.set_field(item, "nomenclature", None)
                 removed_ids.add(item.id)
             elif item.needs_nomenclature() and item.matches_position(position):
                 if sum(item.matches_position(other) for other in catalog) > 1:
@@ -42,7 +44,7 @@ class RecipeCleanupObserver(AbstractObserver[EntityDeletion]):
             remaining = [item for item in ingredients if item.id not in removed_ids]
             removed_count = len(ingredients) - len(remaining)
             if removed_count:
-                event.edit(dish).ingredients = remaining
+                event.set_field(dish, "ingredients", remaining)
                 event.logs.append(
                     (
                         EventType.RECIPE_CLEANED,

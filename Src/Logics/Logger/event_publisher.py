@@ -5,7 +5,7 @@ from Src.Core.observable import Observable
 from Src.Dtos.log_event import LogEvent
 
 
-class EventPublisher(Observable[LogEvent]):
+class EventPublisher(Observable):
     """Рассылает события зарегистрированным наблюдателям."""
 
     def publish(self, event_type: EventType, **details: str | int | float) -> None:
