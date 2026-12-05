@@ -15,8 +15,10 @@ class Logger(AbstractObserver):
         self._path = path
         self._lock = Lock()
 
-    def handle(self, event: LogEvent) -> None:
+    def handle(self, event: object) -> None:
         """Записывает событие отдельной строкой UTF-8."""
+        if not isinstance(event, LogEvent):
+            return
         line = json.dumps(
             {
                 "event_type": event.event_type,

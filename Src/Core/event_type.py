@@ -11,3 +11,4 @@ class EventType(StrEnum):
     STOCK_MOVEMENT_CHANGED = "stock_movement_changed"
     WEB_METHOD_CALLED = "web_method_called"
     SETTINGS_CHANGED = "settings_changed"
+    RECIPE_CLEANED = "recipe_cleaned"

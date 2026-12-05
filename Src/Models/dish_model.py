@@ -2,13 +2,16 @@ from typing import Self
 
 from Src.Core.exception import ValidationException
 from Src.Core.named_model import NamedModel
+from Src.Core.position_type import PositionType
 from Src.Core.validation import Validation
 from Src.Models.ingredient_model import IngredientModel
 from Src.Models.measurement_unit_model import MeasurementUnitModel
 from Src.Models.nomenclature_group_model import NomenclatureGroupModel
+from Src.Models.nomenclature_model import NomenclatureModel
+from Src.Models.recipe_component import RecipeComponent
 
 
-class DishModel(NamedModel):
+class DishModel(NamedModel, RecipeComponent):
     """Класс блюда — состав из ингредиентов и вложенных блюд, рецепт приготовления."""
 
     _INGREDIENTS_ERROR = "Состав блюда указан некорректно"
@@ -16,7 +19,7 @@ class DishModel(NamedModel):
     def __init__(self) -> None:
         """Инициализирует блюдо без заполненных обязательных полей."""
         super().__init__()
-        self.__ingredients: list[IngredientModel | Self] = []
+        self.__ingredients: list[IngredientModel | Self] | None = None
         self.__recipe = ""
 
     @classmethod
@@ -34,7 +37,7 @@ class DishModel(NamedModel):
     @property
     def ingredients(self) -> list[IngredientModel | Self]:
         """Возвращает состав блюда: ингредиенты и вложенные блюда-полуфабрикаты."""
-        return list(self.__ingredients)
+        return list(self.__ingredients or [])
 
     @property
     def recipe(self) -> str:
@@ -47,8 +50,6 @@ class DishModel(NamedModel):
         validated = Validation.validate_instance(
             new_ingredients, list, "ingredients", self._INGREDIENTS_ERROR
         )
-        if not validated:
-            raise ValidationException("ingredients", self._INGREDIENTS_ERROR)
         for ingredient in validated:
             Validation.validate_instance(
                 ingredient,
@@ -62,6 +63,19 @@ class DishModel(NamedModel):
     def recipe(self, new_recipe: str):
         """Устанавливает рецепт приготовления блюда."""
         self.__recipe = Validation.validate_string(new_recipe, "recipe")
+
+    def matches_position(self, position: NomenclatureModel) -> bool:
+        """Находит блюдо или полуфабрикат старого формата по имени в справочнике."""
+        return self.name == position.name and position.position_type in (
+            PositionType.DISH,
+            PositionType.SEMI_FINISHED,
+        )
+
+    def field_values(self) -> dict[str, object]:
+        """Требует явно заданный состав, включая пустой после удаления ингредиентов."""
+        if self.__ingredients is None:
+            raise ValidationException("ingredients", self._INGREDIENTS_ERROR)
+        return super().field_values()
 
     def calculate_netto(self) -> int | float:
         """Возвращает вес нетто блюда; вложенные блюда считаются рекурсивно."""

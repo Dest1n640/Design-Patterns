@@ -69,14 +69,12 @@ def test_serialization__manager_read__saved_models_restored(tmp_path):
     settings.first_start = True
     manager.start(settings)
     file_name = tmp_path / "storage.json"
+    position = manager.nomenclature[0]
+    original_name = position.full_name
+    position.full_name = "Название из сохранённого файла"
     manager.save(str(file_name))
+    position.full_name = original_name
     data = json.loads(file_name.read_text(encoding="utf-8"))
-    position = data["nomenclature"][0]
-    position["full_name"] = "Название из сохранённого файла"
-    for movement in data["stock_movements"]:
-        if movement["nomenclature"]["id"] == position["id"]:
-            movement["nomenclature"] = position
-    file_name.write_text(json.dumps(data), encoding="utf-8")
     StorageManager._instance = None
     restored = StorageManager()
 
