@@ -14,11 +14,8 @@ class RecipeComponent(AbstractModel):
         """Показывает, что ссылка отсутствовала и её ещё нужно сопоставить."""
         return not hasattr(self, "_nomenclature")
 
-    def field_values(self) -> dict[str, object]:
-        values = super().field_values()
-        if self.needs_nomenclature():
-            del values["nomenclature"]
-        return values
+    def omitted_fields(self) -> tuple[str, ...]:
+        return ("nomenclature",) if self.needs_nomenclature() else ()
 
     @abstractmethod
     def matches_position(self, position: NomenclatureModel) -> bool:

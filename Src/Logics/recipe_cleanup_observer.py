@@ -24,20 +24,28 @@ class RecipeCleanupObserver(AbstractObserver):
         dishes = self._storage.get_entities("dishes")
         removed_ids = set()
         ambiguous_ids = set()
-        catalog = self._storage.nomenclature
+        other_positions = None
         for item in [*self._storage.get_entities("ingredients"), *dishes]:
             if item.nomenclature is position:
                 event.set_field(item, "nomenclature", None)
                 removed_ids.add(item.id)
             elif item.needs_nomenclature() and item.matches_position(position):
-                if sum(item.matches_position(other) for other in catalog) > 1:
+                if other_positions is None:
+                    other_positions = [
+                        other
+                        for other in self._storage.nomenclature
+                        if other is not position and other.name == position.name
+                    ]
+                if any(item.matches_position(other) for other in other_positions):
                     ambiguous_ids.add(item.id)
                 else:
                     removed_ids.add(item.id)
 
+        if not (removed_ids or ambiguous_ids):
+            return
         for dish in dishes:
             ingredients = dish.ingredients
-            if any(item.id in ambiguous_ids for item in ingredients):
+            if ambiguous_ids and any(item.id in ambiguous_ids for item in ingredients):
                 raise ConflictException(
                     "nomenclature", "Укажите позицию справочника для компонента рецепта"
                 )

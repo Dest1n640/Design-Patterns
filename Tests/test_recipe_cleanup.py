@@ -8,7 +8,10 @@ from Src.Core.exception import (
     PersistenceException,
     ValidationException,
 )
+from Src.Dtos.entity_deletion import EntityDeletion
+from Src.Logics.deserialize_factory import DeserializeFactory
 from Src.Logics.entity_service import EntityService
+from Src.Logics.serialize_factory import SerializeFactory
 from Src.Logics.storage_manager import StorageManager
 from Src.Models.dish_model import DishModel
 from Src.Models.settings_model import SettingsModel
@@ -154,3 +157,54 @@ def test_service__missing_ingredients__dish_rejected():
 
     assert error.value.field == "ingredients"
     assert storage.find_model(dish.id) is None
+
+
+def test_deletion__invalid_changes__original_preserved():
+    model = DishModel.create("Смесь", [], "Смешать")
+    deletion = EntityDeletion(model)
+    with pytest.raises(ValidationException):
+        deletion.model = None
+    assert deletion.model is model
+
+    for name, value in (("unknown", "Поле"), ("ingredients", None)):
+        with pytest.raises(ValidationException):
+            deletion.set_field(model, name, value)
+    assert deletion.replacements == {}
+
+    deletion.set_field(model, "recipe", "Перемешать")
+    saved = deletion.replacements
+    deletion.replacements = saved
+    saved.clear()
+    with pytest.raises(ValidationException):
+        deletion.replacements = {model.id: (model, model)}
+    assert model.recipe == "Смешать"
+    assert deletion.replacements[model.id][1].recipe == "Перемешать"
+
+
+def test_cleanup__legacy_reference__only_explicit_changes_conflict(recipes):
+    storage, _ = recipes
+    row = next(
+        item for item in storage.get_entities("ingredients") if item.nomenclature
+    )
+    source = SerializeFactory().convert(row)
+    del source["nomenclature"]
+    factory = DeserializeFactory(storage.find_model)
+
+    assert factory.convert(source) is row
+    with pytest.raises(ConflictException):
+        factory.convert(source | {"nomenclature": None})
+
+
+def test_deletion__setter_type_error__reported_without_staging(monkeypatch):
+    model = DishModel.create("Смесь", [], "Смешать")
+    deletion = EntityDeletion(model)
+
+    def fail_setter(self, value):
+        raise TypeError("Недопустимый тип")
+
+    monkeypatch.setattr(DishModel, "recipe", DishModel.recipe.setter(fail_setter))
+    with pytest.raises(ValidationException) as error:
+        deletion.set_field(model, "recipe", 123)
+
+    assert isinstance(error.value.__cause__, TypeError)
+    assert deletion.replacements == {}

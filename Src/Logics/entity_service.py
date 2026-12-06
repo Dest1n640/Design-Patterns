@@ -73,10 +73,11 @@ class EntityService(Observable):
             model = self._storage.get_entity(entity_type, entity_id)
             deletion = EntityDeletion(model)
             self.notify(deletion)
-            originals = [original for original, _ in deletion.replacements.values()]
+            replacements = deletion.replacements.values()
+            originals = [original for original, _ in replacements]
             snapshots = [original.clone() for original in originals]
             try:
-                for original, updated in deletion.replacements.values():
+                for original, updated in replacements:
                     original.replace_state(updated)
                 self._storage.apply_changes(originals, [model, *snapshots])
             except Exception:
