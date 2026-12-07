@@ -1,4 +1,5 @@
 from Src.Core.abstract_convertor import AbstractConvertor
+from Src.Core.abstract_model import AbstractModel
 from Src.Logics.Convertors.basic_serialize import BasicSerialize
 from Src.Logics.Convertors.collection_serialize import CollectionSerialize
 from Src.Logics.Convertors.datetime_serialize import DatetimeSerialize
@@ -27,4 +28,7 @@ class SerializeFactory(AbstractConvertor):
         result = {"type": type(source).__name__}
         for convertor in self.__convertors:
             result.update(convertor.convert(source))
+        if isinstance(source, AbstractModel):
+            for field in source.omitted_fields():
+                result.pop(field, None)
         return result

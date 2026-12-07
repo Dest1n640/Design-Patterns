@@ -57,9 +57,22 @@ def test_dish_model__ingredients__source_list_change_does_not_affect_dish(
     assert len(dish.ingredients) == 4
 
 
-@pytest.mark.parametrize("value", [[], "состав", None, [object()], [None]])
+def test_dish_model__empty_ingredients__zero_weight():
+    """Рецепт с явно заданным пустым составом сохраняется с нулевым весом."""
+    # Подготовка
+    ingredients = []
+
+    # Действия
+    dish = DishModel.create("Смесь", ingredients, "Смешать.")
+
+    # Проверки
+    assert dish.ingredients == []
+    assert dish.calculate_brutto() == dish.calculate_netto() == 0
+
+
+@pytest.mark.parametrize("value", ["состав", None, [object()], [None]])
 def test_dish_model__create__invalid_ingredients_raises(value):
-    """Пустой состав, не список или не ингредиенты вызывают исключение валидации."""
+    """Неверный тип состава или его элементы вызывают исключение валидации."""
     # Подготовка
     recipe = "Замесить."
 

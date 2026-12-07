@@ -52,7 +52,11 @@ class DeserializeFactory(AbstractConvertor):
         self.__models = models
         return result
 
-    def _convert(self, source: object, models: dict[str, AbstractModel]) -> object:
+    def _convert(
+        self,
+        source: object,
+        models: dict[str, AbstractModel],
+    ) -> object:
         """Рекурсивно восстанавливает данные в пределах одного графа моделей."""
         convert = partial(self._convert, models=models)
         if isinstance(source, list):
@@ -100,9 +104,10 @@ class DeserializeFactory(AbstractConvertor):
                 existing = None
         if existing is not None:
             serializer = SerializeFactory()
-            if type(existing) is not model_class or (
-                serializer.convert(existing) != serializer.convert(model)
-            ):
+            saved = serializer.convert(existing)
+            for field in model.omitted_fields():
+                saved.pop(field, None)
+            if type(existing) is not model_class or saved != serializer.convert(model):
                 raise ConflictException(
                     "id", f"Противоречивые данные модели с кодом '{model.id}'"
                 )

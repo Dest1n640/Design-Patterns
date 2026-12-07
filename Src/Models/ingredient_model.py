@@ -5,9 +5,10 @@ from Src.Core.validation import Validation
 from Src.Models.measurement_unit_model import MeasurementUnitModel
 from Src.Models.nomenclature_group_model import NomenclatureGroupModel
 from Src.Models.nomenclature_model import NomenclatureModel
+from Src.Models.recipe_component import RecipeComponent
 
 
-class IngredientModel(NomenclatureModel):
+class IngredientModel(NomenclatureModel, RecipeComponent):
     """Класс ингредиента — номенклатура с весом брутто и нетто."""
 
     def __init__(self) -> None:
@@ -38,6 +39,15 @@ class IngredientModel(NomenclatureModel):
         model.netto = netto
         model.validate()
         return model
+
+    def matches_position(self, position: NomenclatureModel) -> bool:
+        """Сопоставляет старую строку рецепта без ссылки по реквизитам продукта."""
+        return (
+            self.name == position.name
+            and self.full_name == position.full_name
+            and self.group.id == position.group.id
+            and self.position_type == position.position_type
+        )
 
     @property
     def brutto(self) -> int | float:

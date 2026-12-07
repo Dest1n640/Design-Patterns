@@ -28,6 +28,7 @@ from Src.Models.measurement_unit_model import MeasurementUnitModel
 from Src.Models.nomenclature_group_model import NomenclatureGroupModel
 from Src.Models.nomenclature_model import NomenclatureModel
 from Src.Models.production_shop_model import ProductionShopModel
+from Src.Models.recipe_component import RecipeComponent
 from Src.Models.restaurant_model import RestaurantModel
 from Src.Models.settings_model import SettingsModel
 from Src.Models.stock_movement_model import StockMovementModel
@@ -328,6 +329,12 @@ class StorageManager(AbstractManager):
                     )
             roots.extend(models)
 
+        models = factory.models
+        catalog = [model for model in models if type(model) is NomenclatureModel]
+        for model in models:
+            if isinstance(model, RecipeComponent):
+                model.bind_nomenclature(catalog)
+
         organization_id = data.get("organization_id")
         if organization_id is not None:
             organization_id = Validation.validate_string(
@@ -365,6 +372,10 @@ class StorageManager(AbstractManager):
         technological_map = TechnologicalMapModel.create_technological_map(
             groups, units
         )
+        for dish in technological_map.dishes:
+            dish.bind_nomenclature(nomenclature)
+            for item in dish.ingredients:
+                item.bind_nomenclature(nomenclature)
         return [
             *units.values(),
             *groups.values(),

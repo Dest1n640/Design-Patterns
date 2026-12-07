@@ -41,7 +41,20 @@ class AbstractModel(ABC):  # noqa: B024
         model.replace_state(self)
         return model
 
+    def omitted_fields(self) -> tuple[str, ...]:
+        """Поля, которые модель сохраняет только после явного присваивания."""
+        return ()
+
+    def field_values(self) -> dict[str, object]:
+        """Возвращает заданные значения свойств с сеттерами."""
+        omitted = self.omitted_fields()
+        return {
+            field: getattr(self, field)
+            for field in Common.get_field_types(type(self))
+            if field not in omitted
+        }
+
     def validate(self) -> None:
         """Проверяет заполненность и значения всех свойств через их сеттеры."""
-        for field in Common.get_field_types(type(self)):
-            setattr(self, field, getattr(self, field))
+        for field, value in self.field_values().items():
+            setattr(self, field, value)

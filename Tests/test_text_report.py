@@ -52,10 +52,10 @@ def test_text_report__recipe__row_per_dish(groups, units):
 
     # Проверки
     assert report.name == "Пицца Маргарита"
-    assert lines[0] == "id | name | recipe"
+    assert lines[0] == "id | name | nomenclature | recipe"
     assert len(lines) == 1 + len(recipe.dishes)
-    assert lines[1].startswith(f"{dough.id} | Тесто для пиццы | 1. ")
-    assert lines[2].startswith(f"{pizza.id} | Пицца Маргарита | 1. ")
+    assert lines[1].startswith(f"{dough.id} | Тесто для пиццы |  | 1. ")
+    assert lines[2].startswith(f"{pizza.id} | Пицца Маргарита |  | 1. ")
 
 
 def test_text_report__dish__mixed_rows_share_header(groups, units):
@@ -70,6 +70,7 @@ def test_text_report__dish__mixed_rows_share_header(groups, units):
     assert lines[0].split(" | ") == [
         "id",
         "name",
+        "nomenclature",
         "recipe",
         "brutto",
         "full_name",
@@ -79,7 +80,7 @@ def test_text_report__dish__mixed_rows_share_header(groups, units):
         "position_type",
     ]
     assert len(lines) == 1 + len(pizza.ingredients)
-    assert lines[1].endswith(" |  |  |  |  |  | ")
+    assert lines[1].endswith(" | " * 6)
 
 
 def test_text_report__build__not_a_model_raises():
